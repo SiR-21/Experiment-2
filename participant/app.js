@@ -3,6 +3,8 @@
 (() => {
   const main = document.querySelector("#main");
   const setup = document.querySelector("#setup");
+  const isPages = location.hostname.endsWith(".github.io");
+  const apiOrigin = isPages ? globalThis.studyHostedApi : "";
   const mode = new URLSearchParams(location.hash.slice(1)).get("mode") === "pilot" ? "pilot" : "study";
   const minWidth = 760;
   const rows = [];
@@ -10,11 +12,14 @@
   let plan;
   let active = null;
   let inProgress = false;
+  let receipt;
 
   document.querySelector("#pilot-notice").hidden = mode !== "pilot";
   setup.reset();
-  setup.hidden = location.protocol === "file:";
-  document.querySelector("#server-notice").hidden = !setup.hidden;
+  setup.hidden = location.protocol === "file:" || (isPages && !apiOrigin);
+  const serverNotice = document.querySelector("#server-notice");
+  serverNotice.hidden = !setup.hidden;
+  if (isPages && !apiOrigin) serverNotice.textContent = "Online collection is being set up. Contact the organizer for the current study link.";
 
   function element(tag, value, className) {
     const node = document.createElement(tag);
@@ -47,7 +52,7 @@
     let response;
     let result;
     try {
-      response = await fetch(path, {
+      response = await fetch(`${apiOrigin}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -88,17 +93,21 @@
 
     const track = data.get("comfortable") === "yes" ? "code" : "text";
     submit.disabled = true;
+    const submitLabel = submit.textContent;
+    submit.textContent = "Starting session…";
     let assignment;
     try {
       assignment = await post("/api/sessions", { mode, track });
     } catch (failure) {
       error.textContent = failure.message;
       error.hidden = false;
+      submit.textContent = submitLabel;
       submit.disabled = false;
       return;
     }
 
     const { slot, participant_id, session_number } = assignment;
+    receipt = assignment.receipt;
     plan = design.schedule(track, slot);
     session = {
       version: design.version, mode, participant_id, session_number, track, slot,
@@ -269,7 +278,7 @@
       status.classList.remove("error");
       status.textContent = "Saving your responses…";
       try {
-        await post("/api/responses", { rows });
+        await post("/api/responses", { rows, receipt });
         inProgress = false;
         status.textContent = "Your responses have been saved.";
         next.hidden = false;

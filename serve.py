@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import hmac
 import json
 import os
 import secrets
@@ -16,13 +17,14 @@ from urllib.parse import urlsplit
 
 from analysis.analyze import DESIGN, FIELDS, PARTICIPANT_ID, TRACKS, validate
 from analysis.dashboard import current_analysis
+from hosted_storage import GitHubData
 
 ROOT = Path(__file__).resolve().parent
 FIRST_SESSION = DESIGN["first_session_number"]
 ASSIGNMENT_FIELDS = ["session_number", "track", "slot", "participant_id"]
 ASSETS = {
     "/", "/index.html", "/style.css", "/scenarios.js", "/design.js", "/app.js",
-    "/analysis.js",
+    "/analysis.js", "/hosted-config.js",
 }
 
 
@@ -131,12 +133,27 @@ def save_responses(data_dir, payload):
     return {"saved": True}
 
 
+def session_receipt(secret, session):
+    fields = ["mode", *ASSIGNMENT_FIELDS]
+    metadata = json.dumps([str(session.get(key, "")) for key in fields]).encode("utf-8")
+    return hmac.digest(secret, metadata, "sha256").hex()
+
+
+POST_ACTIONS = {
+    "/api/sessions": (start_session, "Assign study session"),
+    "/api/responses": (save_responses, "Save completed study responses"),
+}
+
+
 class StudyHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT / "participant", **kwargs)
 
     def send_head(self):
         path = urlsplit(self.path).path
+        if self.server.hosted:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return None
         if path in {"/analyse", "/analyse/"}:
             self.path = "/analysis.html"
         elif path not in ASSETS:
@@ -146,6 +163,10 @@ class StudyHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        if self.server.hosted:
+            self.send_header("Vary", "Origin")
+            if self.headers.get("Origin") == self.server.pages_origin:
+                self.send_header("Access-Control-Allow-Origin", self.server.pages_origin)
         super().end_headers()
 
     def send_json(self, status, data):
@@ -157,17 +178,32 @@ class StudyHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if urlsplit(self.path).path == "/api/analysis":
+        path = urlsplit(self.path).path
+        if self.server.hosted and path == "/health":
+            self.send_json(HTTPStatus.OK, {"ready": True})
+        elif not self.server.hosted and path == "/api/analysis":
             self.send_json(HTTPStatus.OK, current_analysis(self.server.data_dir / "responses.csv"))
         else:
             super().do_GET()
 
+    def do_OPTIONS(self):
+        if (not self.server.hosted or self.path not in POST_ACTIONS
+                or self.headers.get("Origin") != self.server.pages_origin):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
     def do_POST(self):
-        actions = {"/api/sessions": start_session, "/api/responses": save_responses}
-        action = actions.get(self.path)
-        if action is None:
+        if self.path not in POST_ACTIONS:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
+        if self.server.hosted and self.headers.get("Origin") != self.server.pages_origin:
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        action, message = POST_ACTIONS[self.path]
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if self.headers.get_content_type() != "application/json" or not 0 < length <= 32768:
@@ -181,7 +217,10 @@ class StudyHandler(SimpleHTTPRequestHandler):
 
         try:
             with self.server.data_lock:
-                result = action(self.server.data_dir, payload)
+                if self.server.hosted:
+                    result = self.run_hosted_action(action, payload, message)
+                else:
+                    result = action(self.server.data_dir, payload)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except (OSError, csv.Error) as error:
@@ -192,24 +231,60 @@ class StudyHandler(SimpleHTTPRequestHandler):
         else:
             self.send_json(HTTPStatus.OK, result)
 
+    def run_hosted_action(self, action, payload, message):
+        secret = self.server.receipt_secret
+        if action is save_responses:
+            rows = payload.get("rows")
+            receipt = payload.get("receipt")
+            if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or not isinstance(receipt, str):
+                raise ValueError("The study session could not be verified.")
+            expected = session_receipt(secret, rows[0])
+            if not hmac.compare_digest(receipt.encode("utf-8"), expected.encode("utf-8")):
+                raise ValueError("The study session could not be verified.")
+
+        result = self.server.hosted.apply(action, payload, message)
+        if action is start_session:
+            signed = {**result, "mode": payload["mode"], "track": payload["track"]}
+            result["receipt"] = session_receipt(secret, signed)
+        return result
+
 
 class StudyServer(ThreadingHTTPServer):
     request_queue_size = 32
 
-    def __init__(self, port, data_dir):
+    def __init__(self, port, data_dir, *, hosted=None, pages_origin="", receipt_secret=b""):
         self.data_dir = data_dir
         self.data_lock = Lock()
-        super().__init__(("127.0.0.1", port), StudyHandler)
+        self.hosted = hosted
+        self.pages_origin = pages_origin
+        self.receipt_secret = receipt_secret
+        super().__init__(("0.0.0.0" if hosted else "127.0.0.1", port), StudyHandler)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data")
+    parser.add_argument("--hosted", action="store_true", help="serve the hosted submission API")
     args = parser.parse_args()
-    args.data_dir.mkdir(parents=True, exist_ok=True)
-    with StudyServer(args.port, args.data_dir) as server:
-        print(f"Open http://127.0.0.1:{server.server_port}/ to run the study.", flush=True)
+    options = {}
+    if args.hosted:
+        try:
+            storage = GitHubData(os.environ.get("STUDY_DATA_REPOSITORY", ""), os.environ.get("STUDY_GITHUB_TOKEN", ""))
+        except ValueError as error:
+            parser.error(str(error))
+        origin = os.environ.get("STUDY_PAGES_ORIGIN", "")
+        secret = os.environ.get("STUDY_SESSION_SECRET", "").encode("utf-8")
+        if not origin.startswith("https://") or len(secret) < 32:
+            parser.error("Set STUDY_PAGES_ORIGIN and a STUDY_SESSION_SECRET of at least 32 bytes.")
+        options = {"hosted": storage, "pages_origin": origin, "receipt_secret": secret}
+    else:
+        args.data_dir.mkdir(parents=True, exist_ok=True)
+    with StudyServer(args.port, args.data_dir, **options) as server:
+        if args.hosted:
+            print(f"Hosted study API listening on port {server.server_port}.", flush=True)
+        else:
+            print(f"Open http://127.0.0.1:{server.server_port}/ to run the study.", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

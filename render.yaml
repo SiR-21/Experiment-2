@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: sir-21-experiment-2-study
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: python3 -m compileall -q serve.py hosted_storage.py analysis
+    startCommand: python3 serve.py --hosted --port "$PORT"
+    healthCheckPath: /health
+    envVars:
+      - key: STUDY_PAGES_ORIGIN
+        value: https://sir-21.github.io
+      - key: STUDY_DATA_REPOSITORY
+        value: SiR-21/Experiment-2-data
+      - key: STUDY_GITHUB_TOKEN
+        sync: false
+      - key: STUDY_SESSION_SECRET
+        generateValue: true

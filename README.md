@@ -8,6 +8,14 @@ This is the replication package for Experimentation & Evaluation, Assignment 2. 
 2. On the organizer’s computer, open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) in a recent desktop browser. Keep the terminal running during collection. If port 8000 is in use, add `--port 8001` to the server command and open [http://127.0.0.1:8001/](http://127.0.0.1:8001/).
 3. Use [pilot mode](http://127.0.0.1:8000/#mode=pilot) for practice runs. These rows are marked `pilot` in the CSV and the analysis excludes them. The main study address assigns formal session numbers.
 
+## Host online
+
+GitHub Pages serves the participant page at `https://sir-21.github.io/Experiment-2/participant/`. The hosted Python API in `render.yaml` uses Render's free web service. The first request after an idle period can take longer while the service starts.
+
+The hosted API uses the private `SiR-21/Experiment-2-data` repository. Initialize its default branch with `responses.csv`, `session_numbers.txt`, and `participant_counter.txt` from the current `data/` folder when continuing existing collection. Provide `STUDY_GITHUB_TOKEN` in Render as a fine-grained GitHub token with Contents read and write access to that private repository. Set `studyHostedApi` in `participant/hosted-config.js` to the deployed HTTPS service origin and push the participant site. The API stores each response batch and its assignment state in the private repository before confirming the save.
+
+Use the hosted link for collection once it is connected. Clone the private data repository once, then run `git pull` there to retrieve updates. To view the private dashboard locally, run `python3 serve.py --data-dir /path/to/Experiment-2-data` from this project. Open `/analyse` on that local server.
+
 ## Pilot and recruit
 
 - Pilot with at least one person comfortable reading Python and one person who is unsure or uncomfortable. Use pilot mode. Check whether they understand Yes/No, both comparison layouts and the short rules. Ask whether either display required scrolling and note the approximate session length. Record actual issues, changes and the version used. Freeze the materials and analysis rules before the study.
