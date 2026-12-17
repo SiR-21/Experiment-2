@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Run the study locally and save completed responses."""
+
+import argparse
+import csv
+import json
+import os
+import secrets
+import tempfile
+from contextlib import contextmanager
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from urllib.parse import urlsplit
+
+from analysis.analyze import DESIGN, FIELDS, PARTICIPANT_ID, TRACKS, validate
+from analysis.dashboard import current_analysis
+
+ROOT = Path(__file__).resolve().parent
+FIRST_SESSION = DESIGN["first_session_number"]
+ASSIGNMENT_FIELDS = ["session_number", "track", "slot", "participant_id"]
+ASSETS = {
+    "/", "/index.html", "/style.css", "/scenarios.js", "/design.js", "/app.js",
+    "/analysis.js",
+}
+
+
+def read_rows(path, fields, delimiter=","):
+    try:
+        handle = path.open(newline="", encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    with handle:
+        reader = csv.DictReader(handle, delimiter=delimiter, strict=True)
+        rows = list(reader)
+        if reader.fieldnames != fields or any(None in row or None in row.values() for row in rows):
+            raise OSError(f"Invalid study storage format in {path}")
+        return rows
+
+
+@contextmanager
+def atomic_text(path):
+    # Keep the previous file intact if writing the new version fails.
+    temp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, newline="", encoding="utf-8", delete=False)
+    try:
+        with temp:
+            yield temp
+            temp.flush()
+            os.fsync(temp.fileno())
+        Path(temp.name).replace(path)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
+def write_rows(path, fields, rows, delimiter=","):
+    with atomic_text(path) as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, delimiter=delimiter)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def read_participant_counter(path):
+    try:
+        value = path.read_text(encoding="utf-8-sig").strip()
+    except FileNotFoundError:
+        return 0
+    if not value.isascii() or not value.isdecimal():
+        raise ValueError("The participant counter file must contain a whole number of 0 or higher.")
+    return int(value)
+
+
+def start_session(data_dir, payload):
+    track = payload.get("track")
+    if track not in TRACKS:
+        raise ValueError("Choose a Python experience answer to continue.")
+    if payload.get("mode") == "pilot":
+        return {"session_number": "", "slot": 1, "participant_id": secrets.token_hex(8)}
+
+    if payload.get("mode") != "study":
+        raise ValueError("Open the study page again to start a session.")
+
+    completed = read_rows(data_dir / "responses.csv", FIELDS)
+    path = data_dir / "session_numbers.txt"
+    issued = read_rows(path, ASSIGNMENT_FIELDS, delimiter="\t")
+    known = issued + [row for row in completed if row["mode"] == "study"]
+    number = max((int(row["session_number"]) for row in known), default=FIRST_SESSION - 1) + 1
+    slot = max((int(row["slot"]) for row in known if row["track"] == track), default=FIRST_SESSION - 1) + 1
+    if slot > 999:
+        raise ValueError("The study has reached its limit for this track.")
+
+    counter_path = data_dir / "participant_counter.txt"
+    counter = read_participant_counter(counter_path)
+    # Existing assignments also count as issued if the counter is missing or behind.
+    previous_ids = (row["participant_id"] for row in known)
+    last_issued = max((int(ident[3:]) for ident in previous_ids if PARTICIPANT_ID.fullmatch(ident)), default=0)
+    participant_number = max(counter, last_issued) + 1
+    assignment = {
+        "session_number": str(number), "track": track, "slot": str(slot),
+        "participant_id": f"ID_{participant_number:02d}",
+    }
+    write_rows(path, ASSIGNMENT_FIELDS, [*issued, assignment], delimiter="\t")
+    with atomic_text(counter_path) as handle:
+        handle.write(f"{participant_number}\n")
+    return {**assignment, "slot": slot}
+
+
+def save_responses(data_dir, payload):
+    submitted = payload.get("rows")
+    if (not isinstance(submitted, list) or len(submitted) != 16
+            or any(not isinstance(row, dict) or row.keys() != set(FIELDS) for row in submitted)):
+        raise ValueError("Expected 16 completed review responses.")
+    rows = validate([{key: str(value) for key, value in row.items()} for row in submitted])
+    session = rows[0]
+    if session["version"] != DESIGN["version"]:
+        raise ValueError("This study page is out of date. Ask the organizer to reopen it.")
+
+    path = data_dir / "responses.csv"
+    completed = read_rows(path, FIELDS)
+    existing = [row for row in completed if row["participant_id"] == session["participant_id"]]
+    if existing == rows:
+        return {"saved": True}
+    if existing:
+        raise ValueError("This participant ID already has a saved session.")
+    if session["mode"] == "study":
+        assignment = {key: session[key] for key in ASSIGNMENT_FIELDS}
+        if assignment not in read_rows(data_dir / "session_numbers.txt", ASSIGNMENT_FIELDS, delimiter="\t"):
+            raise ValueError("The assigned session is missing. Ask the organizer to check the study files.")
+
+    write_rows(path, FIELDS, [*completed, *rows])
+    return {"saved": True}
+
+
+class StudyHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=ROOT / "participant", **kwargs)
+
+    def send_head(self):
+        path = urlsplit(self.path).path
+        if path in {"/analyse", "/analyse/"}:
+            self.path = "/analysis.html"
+        elif path not in ASSETS:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return None
+        return super().send_head()
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def send_json(self, status, data):
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if urlsplit(self.path).path == "/api/analysis":
+            self.send_json(HTTPStatus.OK, current_analysis(self.server.data_dir / "responses.csv"))
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        actions = {"/api/sessions": start_session, "/api/responses": save_responses}
+        action = actions.get(self.path)
+        if action is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= 32768:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError
+        except ValueError:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid study request."})
+            return
+
+        try:
+            with self.server.data_lock:
+                result = action(self.server.data_dir, payload)
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except (OSError, csv.Error) as error:
+            self.log_error("Unable to access study data: %s", error)
+            self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                "error": "The study files could not be accessed. Ask the organizer to check them, then try again.",
+            })
+        else:
+            self.send_json(HTTPStatus.OK, result)
+
+
+class StudyServer(ThreadingHTTPServer):
+    request_queue_size = 32
+
+    def __init__(self, port, data_dir):
+        self.data_dir = data_dir
+        self.data_lock = Lock()
+        super().__init__(("127.0.0.1", port), StudyHandler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--data-dir", type=Path, default=ROOT / "data")
+    args = parser.parse_args()
+    args.data_dir.mkdir(parents=True, exist_ok=True)
+    with StudyServer(args.port, args.data_dir) as server:
+        print(f"Open http://127.0.0.1:{server.server_port}/ to run the study.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

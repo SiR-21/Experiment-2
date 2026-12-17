@@ -1,0 +1,111 @@
+{
+  "version": "1.1",
+  "first_session_number": 19,
+  "fields": [
+    "version",
+    "mode",
+    "participant_id",
+    "track",
+    "slot",
+    "sequence",
+    "seed",
+    "programming_frequency",
+    "diff_familiarity",
+    "trial",
+    "block",
+    "scenario",
+    "layout",
+    "expected",
+    "answer",
+    "correct",
+    "rt_ms",
+    "attention_lost",
+    "resized",
+    "viewport_width",
+    "viewport_height",
+    "session_number"
+  ],
+  "base_seed": 20261217,
+  "tasks": [
+    {
+      "id": "01",
+      "set": "X",
+      "expected": "yes"
+    },
+    {
+      "id": "02",
+      "set": "Y",
+      "expected": "no"
+    },
+    {
+      "id": "03",
+      "set": "X",
+      "expected": "no"
+    },
+    {
+      "id": "04",
+      "set": "Y",
+      "expected": "yes"
+    },
+    {
+      "id": "05",
+      "set": "X",
+      "expected": "yes"
+    },
+    {
+      "id": "06",
+      "set": "Y",
+      "expected": "no"
+    },
+    {
+      "id": "07",
+      "set": "X",
+      "expected": "no"
+    },
+    {
+      "id": "08",
+      "set": "Y",
+      "expected": "yes"
+    },
+    {
+      "id": "09",
+      "set": "X",
+      "expected": "yes"
+    },
+    {
+      "id": "10",
+      "set": "Y",
+      "expected": "no"
+    },
+    {
+      "id": "11",
+      "set": "X",
+      "expected": "no"
+    },
+    {
+      "id": "12",
+      "set": "Y",
+      "expected": "yes"
+    },
+    {
+      "id": "13",
+      "set": "X",
+      "expected": "yes"
+    },
+    {
+      "id": "14",
+      "set": "Y",
+      "expected": "no"
+    },
+    {
+      "id": "15",
+      "set": "X",
+      "expected": "no"
+    },
+    {
+      "id": "16",
+      "set": "Y",
+      "expected": "yes"
+    }
+  ]
+}

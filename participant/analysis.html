@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Current CSV analysis · Daniel Noshadha</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analysis.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="frame"><span class="site-name">Daniel Noshadha</span><a class="header-link" href="/">Back to study</a></div>
+  </header>
+  <main class="frame dashboard">
+    <div class="dashboard-heading">
+      <div><h1>Current CSV analysis</h1><p><code>data/responses.csv</code></p></div>
+      <button type="button" id="refresh-analysis">Refresh analysis</button>
+    </div>
+    <p id="analysis-status" class="analysis-status" role="status">Reading the saved responses…</p>
+    <p id="analysis-error" class="error" role="alert" hidden></p>
+    <p id="intake-notes" class="intake-notes" hidden></p>
+    <noscript><p class="callout">Enable JavaScript to view the analysis.</p></noscript>
+
+    <div id="analysis-results" hidden>
+      <div id="outcomes" class="outcome-grid"></div>
+      <p class="comparison-note">Read accuracy and response time together. A layout can be faster while yielding fewer correct answers. The two outcomes can use different sets of participants because timing requires enough eligible correct responses.</p>
+
+      <section class="panel timing-panel" aria-labelledby="timing-title">
+        <h2 id="timing-title">Response-time exclusions</h2>
+        <p id="timing-rules"></p>
+        <div class="table-scroll">
+          <table class="data-table">
+            <caption class="sr-only">Trial counts by track and layout</caption>
+            <colgroup><col></colgroup><colgroup span="2"></colgroup><colgroup span="2"></colgroup>
+            <thead>
+              <tr><th scope="col" rowspan="2">Trial status</th><th scope="colgroup" colspan="2">Code</th><th scope="colgroup" colspan="2">Text</th></tr>
+              <tr><th scope="col">Unified</th><th scope="col">Side by side</th><th scope="col">Unified</th><th scope="col">Side by side</th></tr>
+            </thead>
+            <tbody id="timing-exclusions"></tbody>
+          </table>
+        </div>
+        <div class="sensitivity">
+          <h3>Sensitivity check</h3>
+          <p id="timing-sensitivity"></p>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <template id="outcome-card">
+    <section class="panel outcome-card">
+      <div class="outcome-heading"><h2></h2><p data-pairs></p></div>
+      <p class="outcome-rule" data-rule></p>
+      <figure class="paired-chart">
+        <canvas role="img"></canvas>
+        <p class="chart-empty" hidden></p>
+        <figcaption>Each line connects one participant’s results across layouts.</figcaption>
+      </figure>
+      <table class="data-table layout-stats">
+        <caption class="sr-only"></caption>
+        <thead><tr><th scope="col">Layout</th><th scope="col">Mean</th><th scope="col">SD</th></tr></thead>
+        <tbody data-layout-values></tbody>
+      </table>
+      <dl class="effect-stats">
+        <div><dt>Side by side minus unified</dt><dd data-effect></dd></div>
+        <div><dt>95% bootstrap interval</dt><dd data-interval></dd></div>
+        <div><dt>Raw p</dt><dd data-p></dd></div>
+        <div><dt>Holm-adjusted p</dt><dd data-adjusted-p></dd></div>
+      </dl>
+    </section>
+  </template>
+</body>
+</html>

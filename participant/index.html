@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Change Review Study</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="scenarios.js" defer></script>
+  <script src="design.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="frame"><span class="site-name">Daniel Noshadha</span></div>
+  </header>
+  <main class="frame" id="main">
+    <section class="panel intro" aria-labelledby="welcome">
+      <h1 id="welcome">Review proposed changes</h1>
+      <p>For each task, read a change request and compare the previous and proposed versions. Choose <strong>Yes</strong> if the proposal makes all the requested changes and leaves everything else unchanged. Otherwise choose <strong>No</strong>.</p>
+      <ul class="instructions">
+        <li>Try two practice tasks, then review 16 changes in two blocks of eight.</li>
+        <li>Work alone, without outside tools or help. Aim to answer accurately and promptly.</li>
+        <li>Use a laptop or desktop, keep this tab active, and take breaks between tasks.</li>
+      </ul>
+      <p>Participation is voluntary. You may close the page at any time before finishing. At the end of the study, your choices, response times, participant ID, and background answers are saved to the organizer’s study file.</p>
+      <p class="callout" id="pilot-notice" hidden>This is a pilot session. Please tell the organizer if any instructions or tasks were unclear.</p>
+      <p class="callout" id="server-notice" hidden>Open the local study link provided by the organizer to begin.</p>
+      <noscript><p class="callout">Enable JavaScript and reopen this page to take part.</p></noscript>
+      <form id="setup" autocomplete="off" hidden>
+        <div class="field-grid">
+          <label>Can you comfortably read short Python snippets?
+            <select name="comfortable" required>
+              <option value="">Choose an answer</option>
+              <option value="yes">Yes</option>
+              <option value="no">No or unsure</option>
+            </select>
+          </label>
+          <label>How often have you written code in the past six months?
+            <select name="programming" required>
+              <option value="">Choose an answer</option>
+              <option value="never">Never</option>
+              <option value="occasionally">Occasionally</option>
+              <option value="weekly">At least weekly</option>
+              <option value="prefer_not">Prefer not to answer</option>
+            </select>
+          </label>
+          <label>How often have you used a diff tool to compare versions?
+            <select name="familiarity" required>
+              <option value="">Choose an answer</option>
+              <option value="never">Never</option>
+              <option value="occasionally">A few times</option>
+              <option value="often">Many times</option>
+              <option value="prefer_not">Prefer not to answer</option>
+            </select>
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" required> I have read the instructions and choose to take part.</label>
+        <p id="setup-error" class="error" role="alert" hidden></p>
+        <button type="submit" class="primary">Continue to practice</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
