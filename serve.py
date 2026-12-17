@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run the study locally and save completed responses."""
+"""Serve the study, save responses, and display organizer results."""
 
 import argparse
+import base64
 import csv
 import hmac
 import json
@@ -151,10 +152,9 @@ class StudyHandler(SimpleHTTPRequestHandler):
 
     def send_head(self):
         path = urlsplit(self.path).path
-        if self.server.hosted:
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return None
         if path in {"/analyse", "/analyse/"}:
+            if not self.allow_analysis():
+                return None
             self.path = "/analysis.html"
         elif path not in ASSETS:
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -163,7 +163,7 @@ class StudyHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
-        if self.server.hosted:
+        if self.server.hosted and self.path in POST_ACTIONS:
             self.send_header("Vary", "Origin")
             if self.headers.get("Origin") == self.server.pages_origin:
                 self.send_header("Access-Control-Allow-Origin", self.server.pages_origin)
@@ -181,10 +181,49 @@ class StudyHandler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if self.server.hosted and path == "/health":
             self.send_json(HTTPStatus.OK, {"ready": True})
-        elif not self.server.hosted and path == "/api/analysis":
-            self.send_json(HTTPStatus.OK, current_analysis(self.server.data_dir / "responses.csv"))
+        elif path in {"/api/analysis", "/analyse/data"}:
+            self.show_analysis()
         else:
             super().do_GET()
+
+    def allow_analysis(self):
+        if not self.server.hosted:
+            return True
+        password = self.server.dashboard_password
+        if not password:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return False
+
+        scheme, _, encoded = self.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() == "basic":
+            try:
+                credentials = base64.b64decode(encoded, validate=True)
+            except ValueError:
+                credentials = b""
+            if hmac.compare_digest(credentials, b"organizer:" + password):
+                return True
+
+        self.send_response(HTTPStatus.UNAUTHORIZED)
+        self.send_header("WWW-Authenticate", 'Basic realm="Study organizer", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
+    def show_analysis(self):
+        if not self.allow_analysis():
+            return
+        try:
+            if self.server.hosted:
+                result = self.server.hosted.apply(
+                    lambda directory, _: current_analysis(directory / "responses.csv"), {}, "Read study results",
+                )
+            else:
+                result = current_analysis(self.server.data_dir / "responses.csv")
+        except (OSError, csv.Error) as error:
+            self.log_error("Unable to read study data: %s", error)
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "The study results are temporarily unavailable."})
+        else:
+            self.send_json(HTTPStatus.OK, result)
 
     def do_OPTIONS(self):
         if (not self.server.hosted or self.path not in POST_ACTIONS
@@ -200,7 +239,8 @@ class StudyHandler(SimpleHTTPRequestHandler):
         if self.path not in POST_ACTIONS:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        if self.server.hosted and self.headers.get("Origin") != self.server.pages_origin:
+        origin = self.headers.get("Origin")
+        if self.server.hosted and (not origin or origin not in {self.server.pages_origin, self.server.service_origin}):
             self.send_error(HTTPStatus.FORBIDDEN)
             return
         action, message = POST_ACTIONS[self.path]
@@ -252,12 +292,15 @@ class StudyHandler(SimpleHTTPRequestHandler):
 class StudyServer(ThreadingHTTPServer):
     request_queue_size = 32
 
-    def __init__(self, port, data_dir, *, hosted=None, pages_origin="", receipt_secret=b""):
+    def __init__(self, port, data_dir, *, hosted=None, pages_origin="", service_origin="",
+                 receipt_secret=b"", dashboard_password=b""):
         self.data_dir = data_dir
         self.data_lock = Lock()
         self.hosted = hosted
         self.pages_origin = pages_origin
+        self.service_origin = service_origin
         self.receipt_secret = receipt_secret
+        self.dashboard_password = dashboard_password
         super().__init__(("0.0.0.0" if hosted else "127.0.0.1", port), StudyHandler)
 
 
@@ -265,7 +308,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data")
-    parser.add_argument("--hosted", action="store_true", help="serve the hosted submission API")
+    parser.add_argument("--hosted", action="store_true", help="serve the hosted study and submission API")
     args = parser.parse_args()
     options = {}
     if args.hosted:
@@ -277,12 +320,18 @@ def main():
         secret = os.environ.get("STUDY_SESSION_SECRET", "").encode("utf-8")
         if not origin.startswith("https://") or len(secret) < 32:
             parser.error("Set STUDY_PAGES_ORIGIN and a STUDY_SESSION_SECRET of at least 32 bytes.")
-        options = {"hosted": storage, "pages_origin": origin, "receipt_secret": secret}
+        options = {
+            "hosted": storage,
+            "pages_origin": origin,
+            "service_origin": os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/"),
+            "receipt_secret": secret,
+            "dashboard_password": os.environ.get("STUDY_ADMIN_PASSWORD", "").encode("utf-8"),
+        }
     else:
         args.data_dir.mkdir(parents=True, exist_ok=True)
     with StudyServer(args.port, args.data_dir, **options) as server:
         if args.hosted:
-            print(f"Hosted study API listening on port {server.server_port}.", flush=True)
+            print(f"Hosted study listening on port {server.server_port}.", flush=True)
         else:
             print(f"Open http://127.0.0.1:{server.server_port}/ to run the study.", flush=True)
         try:

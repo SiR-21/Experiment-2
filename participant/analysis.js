@@ -184,7 +184,7 @@ async function loadAnalysis() {
   statusLine.textContent = "Reading the saved responses…";
   errorLine.hidden = true;
   try {
-    const response = await fetch("/api/analysis", { cache: "no-store" });
+    const response = await fetch("/analyse/data", { cache: "no-store" });
     if (!response.ok) throw new Error("The study server could not load the analysis.");
     const data = await response.json();
     if (data.intake.unreadable_files) throw new Error("The saved CSV could not be read or did not match the study format.");

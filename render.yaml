@@ -16,3 +16,5 @@ services:
         sync: false
       - key: STUDY_SESSION_SECRET
         generateValue: true
+      - key: STUDY_ADMIN_PASSWORD
+        generateValue: true
